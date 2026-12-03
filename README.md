@@ -3,6 +3,8 @@
 **By Emily Liu and Alva Huang**  
 DSC 80 — Final Project, UC San Diego
 
+[View full notebook PDF (25 pages)](output/pdf/project04_notebook.pdf) · <a href="output/pdf/project04_notebook.pdf" download="When-the-Lights-Stay-Off.pdf">Download PDF</a>
+
 ---
 
 ## Introduction
