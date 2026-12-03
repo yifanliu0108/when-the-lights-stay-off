@@ -1,5 +1,3 @@
-# When the Lights Stay Off
-
 **By Emily Liu and Alva Huang**  
 DSC 80 — Final Project, UC San Diego
 
@@ -7,39 +5,61 @@ DSC 80 — Final Project, UC San Diego
 
 ## Introduction
 
-Our question is: **do severe-weather outages tend to last longer than equipment-failure outages?**
+Our central question is: **do severe-weather outages tend to last longer than equipment-failure outages?**
 
-We are using the Purdue power-outages dataset. It has 1,534 major U.S. outage records from January 2000 to July 2016. Long outages can affect people's daily lives, so we wanted to look at how duration differs by cause.
+We investigate the Purdue LASCI major U.S. power-outages dataset, which contains **1,534** major power-outage events (and 56 data columns) across the continental United States from January 2000 through July 2016. Each row records a major state-level outage event rather than every routine household interruption. Understanding how outage duration differs by cause matters directly to households, hospitals, and electric utilities: a brief interruption and a multi-day blackout require very different emergency preparation, backup-power planning, and repair-crew mobilization.
 
-The main columns are `CAUSE.CATEGORY` (reported cause), `OUTAGE.DURATION` (duration in minutes), and `CUSTOMERS.AFFECTED` (reported customer count). We also use `U.S._STATE` (state), `MONTH` (calendar month), `OUTAGE.START` (derived start timestamp), and `CLIMATE.REGION` (geographic climate region) for prediction. `CLIMATE.CATEGORY` describes a cold/normal/warm climate category used in the missingness assessment.
+The table below describes the columns relevant to our exploratory analysis, missingness investigation, hypothesis test, and predictive modeling:
+
+| Column | Description and role in this project |
+|:-------|:-------------------------------------|
+| `OBS` | Unique source event identifier used to verify record integrity. |
+| `CAUSE.CATEGORY` | Broad reported outage cause (e.g., `severe weather`, `equipment failure`); defines the comparison groups in EDA, missingness testing, and hypothesis testing. |
+| `OUTAGE.DURATION` | Reported outage duration in minutes; primary outcome variable and regression target. |
+| `OUTAGE.START.DATE`, `OUTAGE.START.TIME` | Reported start date and clock time, combined into a `pd.Timestamp` column `OUTAGE.START` for cleaning and onset-time feature engineering. |
+| `OUTAGE.RESTORATION.DATE`, `OUTAGE.RESTORATION.TIME` | Reported restoration date and clock time, combined into a `pd.Timestamp` column `OUTAGE.RESTORATION` to audit reported durations. |
+| `CUSTOMERS.AFFECTED` | Reported number of customers affected; analyzed for missingness mechanisms (NMAR/MAR/MCAR) and explored alongside duration. |
+| `U.S._STATE`, `MONTH` | State and calendar month of outage onset; used as baseline and final model inputs. |
+| `CLIMATE.REGION` | Static U.S. geographic climate region of the event's state; used as an onset-known regional feature in the final model. |
+| `CLIMATE.CATEGORY` | Broad cold/normal/warm climate episode classification; used in the missingness dependency analysis. |
 
 ---
 
 ## Data Cleaning and Exploratory Data Analysis
 
-We skipped the description and units rows in the Excel file and removed an empty column. We combined the date and time columns into start and restoration timestamps. We kept zero durations and left missing values as missing.
+### Data Cleaning
 
-There are 58 missing durations. We exclude these records when duration is needed. In 31 records, the reported duration differs from the timestamp interval by more than one minute. We kept the reported duration instead of replacing it.
+Our cleaning steps were guided by how the Purdue LASCI Excel workbook (`Masterdata` sheet) was generated and recorded:
 
-Here are the first five cleaned records:
+- **Excel layout and identifier checks:** Rows 1–5 contain title and metadata notes, row 6 holds variable names, row 7 lists measurement units, and the first column (`variables`) is an empty formatting column. We loaded row 6 as the header, skipped row 7, dropped the empty column, standardized blank/whitespace-only cells to `NaN`, normalized `CAUSE.CATEGORY` text to stripped lowercase, and confirmed all 1,534 `OBS` IDs are non-null and unique.
+- **Combining timestamps (`OUTAGE.START` and `OUTAGE.RESTORATION`):** Following the dataset specification, we combined `OUTAGE.START.DATE` with `OUTAGE.START.TIME` into a single `pd.Timestamp` column (`OUTAGE.START`), and did the same for `OUTAGE.RESTORATION`. Whenever a clock time was missing in the original log, we left the combined timestamp as `NaN` rather than inventing midnight (`00:00`), which would fabricate onset hours. Timestamps remain timezone-naive because the source records do not specify local timezones.
+- **Preserving zeros, missing values, and reported durations:** We verified that all observed `OUTAGE.DURATION` and `CUSTOMERS.AFFECTED` values are nonnegative (0 invalid numeric values). We **retained the 78 reported zero-minute outages** because utility logs can record a `0` for brief or sub-minute reportable disturbances due to reporting resolution; recoding zeros as missing would bias the lower tail upward. Conversely, we **kept the 58 missing durations and 443 missing customer counts as `NaN`** rather than filling them with zero, excluding missing rows only when a specific plot, test, or model target requires that column. Finally, in **31 records**, the reported `OUTAGE.DURATION` differed from `OUTAGE.RESTORATION - OUTAGE.START` by more than one minute (with 0 negative elapsed intervals); because restoration timestamps can reflect rounding or log entry lags, we retained the officially reported `OUTAGE.DURATION` consistently rather than silently overwriting it.
 
-| Event ID | State | Cause | Duration (minutes) |
-|---------:|:------|:------|-------------------:|
-| 1 | Minnesota | severe weather | 3060 |
-| 2 | Minnesota | intentional attack | 1 |
-| 3 | Minnesota | severe weather | 3000 |
-| 4 | Minnesota | severe weather | 2550 |
-| 5 | Minnesota | severe weather | 1740 |
+Here are the first five rows of the cleaned DataFrame (key columns shown):
 
-The median duration is about 11.7 hours, while the mean is about 43.8 hours. Some outages last much longer than most others. We used `log(1 + duration)` to show this range while keeping zeros.
+| OBS | U.S._STATE | CAUSE.CATEGORY | OUTAGE.START | OUTAGE.RESTORATION | OUTAGE.DURATION |
+|----:|:-----------|:---------------|:-------------|:-------------------|----------------:|
+| 1 | Minnesota | severe weather | 2011-07-01 17:00:00 | 2011-07-03 20:00:00 | 3060.0 |
+| 2 | Minnesota | intentional attack | 2014-05-11 18:38:00 | 2014-05-11 18:39:00 | 1.0 |
+| 3 | Minnesota | severe weather | 2010-10-26 20:00:00 | 2010-10-28 22:00:00 | 3000.0 |
+| 4 | Minnesota | severe weather | 2012-06-19 04:30:00 | 2012-06-20 23:00:00 | 2550.0 |
+| 5 | Minnesota | severe weather | 2015-07-18 02:00:00 | 2015-07-19 07:00:00 | 1740.0 |
+
+### Univariate Analysis
+
+Across the 1,476 events with observed durations, the median duration is about **11.7 hours**, while the mean is **43.8 hours**, indicating strong right-skew driven by rare multi-day and multi-week blackouts. Plotting `log(1 + duration in minutes)` compresses the extreme right tail so the overall spread is readable while still keeping the 78 reported zero-minute outages visible at `0`.
 
 <iframe src="assets/duration_distribution.html" width="800" height="550" frameborder="0"></iframe>
 
-The median is 41.0 hours for severe weather and about 3.7 hours for equipment failure. There are 744 weather records and 55 equipment-failure records with observed durations.
+### Bivariate Analysis
+
+Severe-weather outages have a median duration of **41.0 hours** (middle 50%: 14.5–82.0 hours across 744 observed events), compared with **3.7 hours** (middle 50%: 1.9–11.7 hours across 55 observed events) for equipment failures. Although the interquartile ranges do not overlap—suggesting substantially longer typical durations during severe weather—both categories contain extreme outliers and overlapping overall ranges, motivating a formal statistical test.
 
 <iframe src="assets/duration_comparison.html" width="800" height="550" frameborder="0"></iframe>
 
-This table groups the records by cause. Fuel-supply emergencies have the longest median duration, followed by severe weather. The counts show that some groups are much smaller than others.
+### Interesting Aggregates
+
+Grouping all 1,534 records by `CAUSE.CATEGORY` shows sharp differences in both typical outage length and event frequency. Fuel-supply emergencies have the longest median duration (66.0 hours), followed by severe weather (41.0 hours, accounting for nearly half of all recorded events), whereas intentional attacks are common (418 records) yet brief (0.93 hours median); the unequal group sizes and missing-duration counts also inform our testing and modeling choices.
 
 | Cause | Total records | Observed durations | Median hours |
 |:------|--------------:|-------------------:|-------------:|
@@ -78,13 +98,14 @@ The observed climate-category TVD lies within the range commonly produced by shu
 
 ## Hypothesis Testing
 
-**Null hypothesis:** Duration has the same distribution for severe-weather and equipment-failure outages.
+- **Null hypothesis:** The distribution of reported duration is identical for severe-weather and equipment-failure outages, so cause labels are exchangeable and the expected difference in mean `log(1 + duration in minutes)` is 0.
+- **Alternative hypothesis:** Severe-weather outages have a larger mean `log(1 + duration in minutes)` than equipment-failure outages.
+- **Test statistic:** Severe-weather mean `log(1 + duration)` minus equipment-failure mean `log(1 + duration)`.
+- **Significance level:** α = 0.05 (one-sided permutation test with 10,000 shuffles; missing durations excluded, zeros retained).
 
-**Alternative hypothesis:** Severe-weather outages have a larger mean `log(1 + duration in minutes)`.
+**Why these choices fit our question:** Because our research question is directional—asking whether severe-weather outages tend to last *longer*—a one-sided signed difference in group means directly tests both magnitude and direction. Applying `log(1 + duration)` reduces the distortion from rare multi-week extreme values while retaining valid zero-minute outages. A permutation test is well-suited to these heavily right-skewed, unequal-sized groups (744 vs. 55) because it evaluates significance without assuming normality, and α = 0.05 provides a standard threshold for guarding against false positives.
 
-The log transformation reduces the influence of extreme durations while retaining zeros. Our statistic is the weather-group mean `log(1 + duration)` minus the equipment-failure-group mean. We used a one-sided permutation test with 10,000 shuffles and a significance level of 0.05. Missing durations were excluded, and zeros were kept.
-
-The observed statistic was **2.082619**. None of the shuffled statistics was as large, giving a corrected p-value of **1/10,001**, or about **0.000100**. We reject the null under the test's assumptions. This supports an association with higher mean log-transformed duration for weather outages, but it does not show causation. Differences in location, year, or reporting could also matter.
+The observed statistic was **2.082619**. None of the 10,000 shuffled statistics was as large, giving a corrected p-value of **1/10,001 ≈ 0.000100 < 0.05**. We reject the null under the test's assumptions. This supports an association with higher mean log-transformed duration for severe-weather outages in these records, though it does not prove causation—confounders such as location, year, shared storm events, or reporting practices could also contribute.
 
 <iframe src="assets/hypothesis_permutation.html" width="800" height="550" frameborder="0"></iframe>
 
@@ -92,36 +113,43 @@ The observed statistic was **2.082619**. None of the shuffled statistics was as 
 
 ## Framing a Prediction Problem
 
-We want to predict `OUTAGE.DURATION` in minutes when an outage is first reported. This is a regression problem. We chose `OUTAGE.DURATION` as our response variable because it directly extends our central question about outage length and helps utilities and households plan crew staging and backup power at the onset of a major outage. We use information known at the start, such as state and month. We leave out restoration information, confirmed cause, and final impact totals.
+We frame a **regression** problem to predict **`OUTAGE.DURATION`** (in minutes) at the moment a major outage is first reported. We chose `OUTAGE.DURATION` as our response variable because it directly extends our central question about outage length and addresses a practical operational need: an early estimate of whether an outage will last hours or multiple days helps utilities stage repair crews and helps households and critical facilities plan backup power.
 
-We use MAE because it measures absolute prediction error in minutes and is less dominated by rare extreme outages than RMSE. We also report RMSE to show the effect of large errors; it is the metric for our seasonal fairness analysis.
+**Time-of-prediction justification:** To prevent data leakage, we train only on attributes available at outage onset: location (`U.S._STATE`), onset calendar month (`MONTH`), static geographic climate region (`CLIMATE.REGION`), and the onset timestamp (`OUTAGE.START`). We explicitly exclude `OUTAGE.RESTORATION` and duration-derived columns (known only after power returns), confirmed `CAUSE.CATEGORY` (often finalized only after post-incident utility investigation), `CUSTOMERS.AFFECTED` and demand loss (final impact totals aggregated after the outage), and annual economic/consumption summaries (whose historical availability at the exact onset time is unverified).
+
+**Evaluation metric:** We evaluate models primarily with **Mean Absolute Error (MAE, in minutes)** because it expresses typical error directly in interpretable minutes and is far less dominated by a few multi-week outliers than **RMSE** or **R²**, both of which square large residuals. We also report **RMSE** to monitor performance on extreme tail durations and use RMSE for our Step 8 seasonal fairness analysis.
 
 ---
 
 ## Baseline Model
 
-Our baseline is a decision-tree regressor using state (`U.S._STATE`) and starting month (`MONTH`). Before one-hot encoding, the model uses **two nominal categorical features, zero quantitative features, and zero ordinal features**. One sklearn Pipeline fills missing inputs with the training mode, applies one-hot encoding, and fits the tree. The tree uses absolute-error splits, a maximum depth of 3, and at least 20 training records per leaf.
+Our baseline is a `DecisionTreeRegressor` (`criterion='absolute_error'`, `max_depth=3`, `min_samples_leaf=20`, `random_state=80`) using two original dataset columns: `U.S._STATE` and `MONTH`. Before encoding, the model uses **2 nominal categorical features, 0 ordinal features, and 0 quantitative features** (treating month as nominal avoids imposing an artificial linear gap between December and January). All steps live in a single `sklearn` `Pipeline`: inputs are cast to nominal string labels, missing values are imputed with the training mode (`SimpleImputer(strategy='most_frequent')`), and both columns are transformed with `OneHotEncoder(handle_unknown='ignore')` (producing 61 encoded binary columns) before fitting the tree.
 
-We trained on 1,219 records from 2000–2013 and tested on 257 records from 2014–July 2016. All preprocessing was fitted on the training data only. We also compared the tree with a model that always predicts the training median of 900 minutes.
+To evaluate generalization to unseen future outages without temporal leakage, we trained on **1,219 events** from 2000–2013 and evaluated on a chronological holdout of **257 events** from 2014–July 2016 (excluding the 58 rows with missing targets). All preprocessing was fitted on the training set only. We also compared the tree against a `DummyRegressor` that always predicts the training median (900 minutes).
 
-| Model | MAE (minutes) | RMSE (minutes) |
-|:------|--------------:|---------------:|
-| Baseline tree | 2162.50 | 8726.81 |
-| Training-median model | 2171.65 | 8767.68 |
+| Model | Holdout MAE (minutes) | Holdout RMSE (minutes) |
+|:------|----------------------:|-----------------------:|
+| Baseline decision tree | 2,162.50 | 8,726.81 |
+| Training-median reference | 2,171.65 | 8,767.68 |
 
-The tree's MAE is only 0.42% lower than the median model's. This is a weak baseline, so there is room to improve.
+**Model assessment:** This is **not a strong model**. Its holdout MAE of **2,162.50 minutes (~36.0 hours)** improves on the constant 900-minute median predictor by only **0.42%**, and its much larger RMSE of **8,726.81 minutes (~145.4 hours)** shows severe errors on rare prolonged blackouts. Knowing only state and month omits time-of-day, day-of-week, multi-year, and broader regional-climate context, leaving clear room for feature engineering and model tuning.
 
 ---
 
 ## Final Model
 
-Our final model is a **random-forest regressor** with absolute-error splits. Averaging trees allows nonlinear interactions while reducing the variation of an individual tree. Its raw inputs are state, month, geographic climate region, and the outage start timestamp. All are available at onset; climate region is a static location attribute. We exclude restoration information, confirmed cause, customer counts, and annual outcome summaries.
+Our final model is a **`RandomForestRegressor`** with absolute-error splits (`criterion='absolute_error'`). Averaging many trees captures nonlinear interactions while reducing the variance of a single decision tree. Its raw inputs are strictly onset-known: `U.S._STATE`, `MONTH`, static `CLIMATE.REGION`, and `OUTAGE.START`. We continue to exclude restoration timestamps, confirmed cause, customer counts, and annual outcome summaries.
 
-We engineered start hour and weekday because repair mobilization, demand, and staffing may vary by time of day and day of week. We also added a weekend indicator, start year, and sine/cosine encodings of hour and month. Cyclic encodings keep midnight close to the previous hour and December close to January. Year can describe historical shifts, although a tree cannot extrapolate a trend beyond training years. These choices are motivated by the event-generating process, not just by observed test-set improvement.
+We engineered new features from `OUTAGE.START` and `MONTH` motivated by the outage data-generating process (not just observed test-set improvement):
+- **Start hour (`START.HOUR`) and cyclic `HOUR.SIN` / `HOUR.COS`:** Grid load, storm patterns, and utility crew dispatch schedules vary across the day, and sine/cosine encoding keeps 23:59 adjacent to 00:00.
+- **Weekday (`START.WEEKDAY`) and weekend indicator (`IS.WEEKEND`):** Commercial demand and utility staffing differ between weekdays and weekends.
+- **Cyclic month (`MONTH.SIN`, `MONTH.COS`):** Seasonal weather cycles wrap smoothly from December into January.
+- **Start year (`START.YEAR`):** Captures multi-year shifts in infrastructure and reporting practices within the training period (while recognizing trees cannot extrapolate trends past training years).
+- **Geographic climate region (`CLIMATE.REGION`):** Supplies broader regional weather/grid context beyond individual state counts.
 
-State, month, climate region, and weekday are nominal categories. The other seven derived columns are quantitative or binary. A single sklearn Pipeline generates features, fills missing categories with training modes, one-hot encodes them, imputes numeric medians, and fits the forest. Every preprocessing operation is fitted separately inside each training fold.
+After feature generation, the model uses **4 nominal categorical features** (`U.S._STATE`, `MONTH`, `CLIMATE.REGION`, `START.WEEKDAY`), **7 quantitative/binary engineered features**, and **0 ordinal features**. A single `sklearn` `Pipeline` (`FunctionTransformer` → `ColumnTransformer` with mode imputation + one-hot encoding for nominal columns and median imputation for numeric columns → `RandomForestRegressor`) fits every preprocessing step strictly inside each training fold.
 
-We searched 12 settings using four expanding-window chronological validation folds of the original 1,219 training events. Maximum depth was chosen from 4, 8, or unlimited; minimum leaf size from 5 or 20; and tree count from 80 or 160. These control complexity and ensemble stability. We fixed the feature-sampling fraction at 0.8 and random seed at 80, chose the smallest mean validation MAE, and refitted on all training events. The winning model uses **depth 4, minimum leaf size 5, and 80 trees**, with mean validation MAE 2,244.48 minutes.
+We performed a `GridSearchCV` search over **12 hyperparameter combinations** using **4 expanding-window chronological `TimeSeriesSplit` folds** on the original 1,219 training events: `max_depth` in `[4, 8, None]`, `min_samples_leaf` in `[5, 20]`, and `n_estimators` in `[80, 160]` (controlling tree complexity and ensemble stability, with `max_features=0.8` and `random_state=80`). Selecting the lowest mean validation MAE and refitting on all 1,219 training events yielded **`max_depth=4`, `min_samples_leaf=5`, and `n_estimators=80`** (mean CV MAE: **2,244.48 minutes**).
 
 | Model | Holdout MAE (minutes) | Holdout RMSE (minutes) |
 |:------|----------------------:|-----------------------:|
@@ -129,7 +157,7 @@ We searched 12 settings using four expanding-window chronological validation fol
 | Baseline decision tree | 2,162.50 | 8,726.81 |
 | Final random forest | 2,141.84 | 8,710.92 |
 
-The final model reduces MAE by **0.96%** relative to the baseline on exactly the same 257 held-out events from 2014–July 2016. This is a small improvement: typical absolute errors still average about 35.7 hours, and rare long outages drive much larger RMSE. We selected features and settings using training data, not these scores. Checkpoint 2 had already reported baseline performance on this holdout, so it is a reused historical evaluation set, not a new external validation sample.
+On the **exact same 257-event chronological holdout (2014–July 2016)**, the final random forest reduces holdout MAE to **2,141.84 minutes** (**0.96% improvement** over the baseline) and also lowers RMSE to **8,710.92 minutes**. This improvement is modest—typical absolute errors remain around 35.7 hours, and rare prolonged outages continue to drive high RMSE—reflecting how difficult it is to forecast exact outage length from onset metadata alone. Features and hyperparameters were selected exclusively on training folds, though because Checkpoint 2 already reported baseline holdout performance, this holdout is a reused historical evaluation set rather than a fresh external sample.
 
 <iframe src="assets/model_comparison.html" width="800" height="550" frameborder="0"></iframe>
 
