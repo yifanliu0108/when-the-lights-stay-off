@@ -3,8 +3,6 @@
 **By Emily Liu and Alva Huang**  
 DSC 80 — Final Project, UC San Diego
 
-[View full notebook PDF (25 pages)](output/pdf/project04_notebook.pdf) · <a href="output/pdf/project04_notebook.pdf" download="When-the-Lights-Stay-Off.pdf">Download PDF</a>
-
 ---
 
 ## Introduction
@@ -94,7 +92,7 @@ The observed statistic was **2.082619**. None of the shuffled statistics was as 
 
 ## Framing a Prediction Problem
 
-We want to predict `OUTAGE.DURATION` in minutes when an outage is first reported. This is a regression problem. We use information known at the start, such as state and month. We leave out restoration information, confirmed cause, and final impact totals.
+We want to predict `OUTAGE.DURATION` in minutes when an outage is first reported. This is a regression problem. We chose `OUTAGE.DURATION` as our response variable because it directly extends our central question about outage length and helps utilities and households plan crew staging and backup power at the onset of a major outage. We use information known at the start, such as state and month. We leave out restoration information, confirmed cause, and final impact totals.
 
 We use MAE because it measures absolute prediction error in minutes and is less dominated by rare extreme outages than RMSE. We also report RMSE to show the effect of large errors; it is the metric for our seasonal fairness analysis.
 
@@ -102,7 +100,7 @@ We use MAE because it measures absolute prediction error in minutes and is less 
 
 ## Baseline Model
 
-Our baseline is a decision-tree regressor using state and starting month. Both inputs are treated as nominal categories. One sklearn Pipeline fills missing inputs with the training mode, applies one-hot encoding, and fits the tree. The tree uses absolute-error splits, a maximum depth of 3, and at least 20 training records per leaf.
+Our baseline is a decision-tree regressor using state (`U.S._STATE`) and starting month (`MONTH`). Before one-hot encoding, the model uses **two nominal categorical features, zero quantitative features, and zero ordinal features**. One sklearn Pipeline fills missing inputs with the training mode, applies one-hot encoding, and fits the tree. The tree uses absolute-error splits, a maximum depth of 3, and at least 20 training records per leaf.
 
 We trained on 1,219 records from 2000–2013 and tested on 257 records from 2014–July 2016. All preprocessing was fitted on the training data only. We also compared the tree with a model that always predicts the training median of 900 minutes.
 
