@@ -7,7 +7,7 @@ DSC 80 — Final Project, UC San Diego
 
 Our central question is: **do severe-weather outages tend to last longer than equipment-failure outages?**
 
-We investigate the Purdue LASCI major U.S. power-outages dataset, which has **1,534 rows** (each representing one major state-level power-outage event, rather than every routine household interruption) and **56 columns**, covering the continental United States from January 2000 through July 2016. Understanding how outage duration differs by cause matters directly to households, hospitals, and electric utilities: a brief interruption and a multi-day blackout require very different emergency preparation, backup-power planning, and repair-crew mobilization.
+We investigate the Purdue LASCI major U.S. power-outages dataset, which has **1,534 rows** (each representing one major state-level power-outage event, rather than every routine household interruption) and **56 columns**, covering the continental United States from January 2000 through July 2016. Our question and dataset matter because understanding how outage duration differs by cause directly affects households, hospitals, and electric utilities: a brief interruption and a multi-day blackout require very different emergency preparation, backup-power planning, and repair-crew mobilization.
 
 The table below describes the columns relevant to our exploratory analysis, missingness investigation, hypothesis test, and predictive modeling:
 
