@@ -1,0 +1,9 @@
+# Keep the analysis and submission PDF private.
+*.ipynb
+*.py
+*.cjs
+*.pdf
+*.csv
+*.xlsx
+output/
+data/
