@@ -59,17 +59,35 @@ Severe-weather outages have a median duration of **41.0 hours** (middle 50%: 14.
 
 ### Interesting Aggregates
 
-Grouping all 1,534 records by `CAUSE.CATEGORY` shows sharp differences in both typical outage length and event frequency. Fuel-supply emergencies have the longest median duration (66.0 hours), followed by severe weather (41.0 hours, accounting for nearly half of all recorded events), whereas intentional attacks are common (418 records) yet brief (0.93 hours median); the unequal group sizes and missing-duration counts also inform our testing and modeling choices.
+We grouped all 1,534 records by `CAUSE.CATEGORY` to compare event frequency, missing-duration counts, median duration, and mean duration side by side:
 
-| Cause | Total records | Observed durations | Median hours |
-|:------|--------------:|-------------------:|-------------:|
-| fuel supply emergency | 51 | 38 | 66.00 |
-| severe weather | 763 | 744 | 41.00 |
-| public appeal | 69 | 69 | 7.58 |
-| equipment failure | 60 | 55 | 3.68 |
-| system operability disruption | 127 | 123 | 3.58 |
-| islanding | 46 | 44 | 1.29 |
-| intentional attack | 418 | 403 | 0.93 |
+| Cause | Total records | Observed durations | Missing durations | Median hours | Mean hours |
+|:------|--------------:|-------------------:|------------------:|-------------:|-----------:|
+| fuel supply emergency | 51 | 38 | 13 | 66.00 | 224.73 |
+| severe weather | 763 | 744 | 19 | 41.00 | 64.73 |
+| public appeal | 69 | 69 | 0 | 7.58 | 24.47 |
+| equipment failure | 60 | 55 | 5 | 3.68 | 30.28 |
+| system operability disruption | 127 | 123 | 4 | 3.58 | 12.15 |
+| islanding | 46 | 44 | 2 | 1.29 | 3.34 |
+| intentional attack | 418 | 403 | 15 | 0.93 | 7.17 |
+
+**Why this table is significant:**
+- **Context for our central question:** Although fuel-supply emergencies have the longest median duration (66.00 hours), they are relatively rare (51 events). **Severe weather** is the dominant practical driver of prolonged U.S. blackouts because it combines the highest event frequency (**763 of 1,534 records**, ~49.7%) with the second-longest median duration (**41.00 hours**)—more than **11×** the median duration of equipment failure (**3.68 hours**). By contrast, intentional attacks occur frequently (418 records) yet are typically resolved within an hour (0.93 hours median).
+- **Direct impact on testing and modeling:** Across every cause, `Mean hours` is dramatically higher than `Median hours` (e.g., 64.73 vs. 41.00 hours for severe weather; 30.28 vs. 3.68 hours for equipment failure), showing how extreme multi-week outliers pull arithmetic means upward—directly justifying our `log(1 + duration)` transformation in Step 4 and **MAE** as our primary regression metric in Steps 5–7. The sharp sample-size imbalance (`744` vs. `55` observed durations) and unequal missingness across causes (e.g., 13 of 51 fuel-supply emergencies missing duration) also motivate using a non-parametric permutation test and carefully auditing missingness.
+
+We also built a pivot table of median outage duration (hours) across `CAUSE.CATEGORY` × `CLIMATE.CATEGORY` (`cold`, `normal`, `warm`) in our notebook to check whether the duration gap depends on climate episode:
+
+| Cause | Cold (median h) | Normal (median h) | Warm (median h) |
+|:------|----------------:|------------------:|----------------:|
+| fuel supply emergency | 132.75 | 48.00 | 311.95 |
+| severe weather | 38.66 | 41.85 | 42.00 |
+| public appeal | 18.21 | 8.25 | 5.00 |
+| equipment failure | 3.03 | 3.58 | 7.46 |
+| system operability disruption | 3.57 | 3.73 | 3.29 |
+| islanding | 3.22 | 0.53 | 1.31 |
+| intentional attack | 1.53 | 0.25 | 1.22 |
+
+**Significance of the pivot table:** Severe-weather outages stay consistently long (**38.66–42.00 hours** median) across `cold`, `normal`, and `warm` climate categories, remaining roughly **5× to 12× longer** than equipment-failure outages (**3.03–7.46 hours**) in every climate regime. This shows the severe-weather vs. equipment-failure duration gap is not driven solely by one climate category.
 
 ---
 
