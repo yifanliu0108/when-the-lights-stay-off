@@ -75,11 +75,10 @@ without removing those events or the reported zeros.
 
 ### Bivariate Analysis
 
-The median weather outage lasts **41.0 hours**, compared with **3.7 hours** for equipment
-failure. The middle 50% spans **14.5-82.0 hours** for weather (**744 observed events**)
-and **1.9-11.7 hours** for equipment failure (**55 events**). These intervals do not
-overlap, although the full ranges do and both groups have long outliers. We test
-this difference more formally below.
+Severe-weather outages have a median duration of **41.0 hours**, compared with
+**3.7 hours** for equipment failure (**744 and 55 observed events**, respectively).
+The middle 50% intervals (**14.5-82.0 versus 1.9-11.7 hours**) do not overlap,
+although both groups have long outliers and overlapping full ranges.
 
 <iframe src="assets/duration_comparison.html" title="Outage duration by reported cause" width="800" height="550" frameborder="0" loading="lazy" style="display:block;width:100%;max-width:800px;border:0;"></iframe>
 
@@ -173,6 +172,8 @@ This agrees with the failure-to-reject decision. Missing counts are never treate
 - **Alternative hypothesis:** Weather outages have a higher mean `log(1 + duration in minutes)`.
 - **Test statistic:** Weather mean log duration minus equipment-failure mean log duration.
 - **Significance level:** **0.05**, using a one-sided test and **10,000 shuffles**.
+
+We use the conventional **0.05 cutoff** to limit false positives to **5%** under the null assumptions.
 
 We choose a one-sided statistic because our question asks whether weather outages
 last longer. Logging reduces the influence of very long events while keeping valid
@@ -277,6 +278,10 @@ The configurations include direct-minute and log-target models. This comparison
 shows which tested configuration works best; it does not isolate the benefit of
 logging for every family. Our **final model is an RBF SVR fitted to `log(1 + duration)`**,
 with predictions converted back to nonnegative minutes.
+
+RBF SVR uses a kernel to fit a smooth, nonlinear relationship between the inputs
+and log duration. Errors within its epsilon band are ignored during fitting;
+larger errors receive a penalty.
 
 We use a **36-setting `GridSearchCV`** over `C` in `[0.5, 1, 2, 5]`, `epsilon`
 in `[0.1, 0.25, 0.5]`, and `gamma` in `['scale', 0.03, 0.1]`. These control the
