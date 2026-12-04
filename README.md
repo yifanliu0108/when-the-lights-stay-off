@@ -20,8 +20,9 @@ The table below describes the columns relevant to our exploratory analysis, miss
 | `OUTAGE.RESTORATION.DATE`, `OUTAGE.RESTORATION.TIME` | Reported restoration date and clock time, combined into a `pd.Timestamp` column `OUTAGE.RESTORATION` to audit reported durations. |
 | `CUSTOMERS.AFFECTED` | Reported number of customers affected; analyzed for missingness mechanisms (NMAR/MAR/MCAR) and explored alongside duration. |
 | `U.S._STATE`, `MONTH` | State and calendar month of outage onset; used as baseline and final model inputs. |
-| `CLIMATE.REGION` | Static U.S. geographic climate region of the event's state; used as an onset-known regional feature in the final model. |
-| `CLIMATE.CATEGORY` | Broad cold/normal/warm climate episode classification; used in the missingness dependency analysis. |
+| `CLIMATE.REGION`, `NERC.REGION` | Static U.S. geographic climate region and electric grid reliability region; used as onset-known regional features in the final model. |
+| `CLIMATE.CATEGORY` | Broad cold/normal/warm climate episode classification; used in the missingness dependency analysis and EDA pivot table. |
+| `POPPCT_URBAN`, `PCT_WATER_TOT` | Static 2010 Census state urban-population share and water-area share; used as onset-known geographic features and to define rural vs. urban groups in the fairness analysis. |
 
 ---
 
@@ -133,9 +134,9 @@ The observed statistic was **2.082619**. None of the 10,000 shuffled statistics 
 
 We frame a **regression** problem to predict **`OUTAGE.DURATION`** (in minutes) at the moment a major outage is first reported. We chose `OUTAGE.DURATION` as our response variable because it directly extends our central question about outage length and addresses a practical operational need: an early estimate of whether an outage will last hours or multiple days helps utilities stage repair crews and helps households and critical facilities plan backup power.
 
-**Time-of-prediction justification:** To prevent data leakage, we train only on attributes available at outage onset: location (`U.S._STATE`), onset calendar month (`MONTH`), static geographic climate region (`CLIMATE.REGION`), and the onset timestamp (`OUTAGE.START`). We explicitly exclude `OUTAGE.RESTORATION` and duration-derived columns (known only after power returns), confirmed `CAUSE.CATEGORY` (often finalized only after post-incident utility investigation), `CUSTOMERS.AFFECTED` and demand loss (final impact totals aggregated after the outage), and annual economic/consumption summaries (whose historical availability at the exact onset time is unverified).
+**Time-of-prediction justification:** To prevent data leakage, we train only on attributes available at outage onset: location (`U.S._STATE`), onset calendar month (`MONTH`), static geographic climate region (`CLIMATE.REGION`), grid reliability region (`NERC.REGION`), static 2010 Census state geography (`POPPCT_URBAN`, `PCT_WATER_TOT`), and the onset timestamp (`OUTAGE.START`). We explicitly exclude `OUTAGE.RESTORATION` and duration-derived columns (known only after power returns), confirmed `CAUSE.CATEGORY` (often finalized only after post-incident utility investigation), `CUSTOMERS.AFFECTED` and demand loss (final impact totals aggregated after the outage), and annual economic/consumption summaries (whose historical availability at the exact onset time is unverified).
 
-**Evaluation metric:** We evaluate models primarily with **Mean Absolute Error (MAE, in minutes)** because it expresses typical error directly in interpretable minutes and is far less dominated by a few multi-week outliers than **RMSE** or **R²**, both of which square large residuals. We also report **RMSE** to monitor performance on extreme tail durations and use RMSE for our Step 8 seasonal fairness analysis.
+**Evaluation metric:** We evaluate models primarily with **Mean Absolute Error (MAE, in minutes)** because it expresses typical error directly in interpretable minutes and is far less dominated by a few multi-week outliers than **RMSE** or **R²**, both of which square large residuals. We also report **RMSE** to monitor performance on extreme tail durations and use RMSE for our Step 8 rural-vs.-urban fairness analysis.
 
 ---
 
@@ -156,26 +157,43 @@ To evaluate generalization to unseen future outages without temporal leakage, we
 
 ## Final Model
 
-Our final model is a **`RandomForestRegressor`** with absolute-error splits (`criterion='absolute_error'`). Averaging many trees captures nonlinear interactions while reducing the variance of a single decision tree. Its raw inputs are strictly onset-known: `U.S._STATE`, `MONTH`, static `CLIMATE.REGION`, and `OUTAGE.START`. We continue to exclude restoration timestamps, confirmed cause, customer counts, and annual outcome summaries.
+### Feature Engineering (DGP Motivation)
 
-We engineered new features from `OUTAGE.START` and `MONTH` motivated by the outage data-generating process (not just observed test-set improvement):
-- **Start hour (`START.HOUR`) and cyclic `HOUR.SIN` / `HOUR.COS`:** Grid load, storm patterns, and utility crew dispatch schedules vary across the day, and sine/cosine encoding keeps 23:59 adjacent to 00:00.
+Building strictly on onset-known inputs (`U.S._STATE`, `MONTH`, `CLIMATE.REGION`, `NERC.REGION`, `OUTAGE.START`, `POPPCT_URBAN`, and `PCT_WATER_TOT`), we engineered eight additional features inside a single `sklearn` `Pipeline`:
+
+- **Start hour (`START.HOUR`) and cyclic `HOUR.SIN` / `HOUR.COS`:** Grid load, storm development, and utility crew dispatch schedules vary across the day, and sine/cosine encoding keeps 23:59 adjacent to 00:00.
 - **Weekday (`START.WEEKDAY`) and weekend indicator (`IS.WEEKEND`):** Commercial demand and utility staffing differ between weekdays and weekends.
 - **Cyclic month (`MONTH.SIN`, `MONTH.COS`):** Seasonal weather cycles wrap smoothly from December into January.
-- **Start year (`START.YEAR`):** Captures multi-year shifts in infrastructure and reporting practices within the training period (while recognizing trees cannot extrapolate trends past training years).
-- **Geographic climate region (`CLIMATE.REGION`):** Supplies broader regional weather/grid context beyond individual state counts.
+- **Start year (`START.YEAR`):** Captures multi-year shifts in grid infrastructure and reporting practices within the training period.
+- **Regional & static geographic context (`CLIMATE.REGION`, `NERC.REGION`, `POPPCT_URBAN`, `PCT_WATER_TOT`):** Electric grid reliability boundaries, state urbanization (reflecting line density and crew travel distances), and water-body share (coastal/lake-effect storm exposure) are static location attributes known immediately at onset.
 
-After feature generation, the model uses **4 nominal categorical features** (`U.S._STATE`, `MONTH`, `CLIMATE.REGION`, `START.WEEKDAY`), **7 quantitative/binary engineered features**, and **0 ordinal features**. A single `sklearn` `Pipeline` (`FunctionTransformer` → `ColumnTransformer` with mode imputation + one-hot encoding for nominal columns and median imputation for numeric columns → `RandomForestRegressor`) fits every preprocessing step strictly inside each training fold.
+After feature generation, the pipeline uses **5 nominal categorical features** (`U.S._STATE`, `MONTH`, `CLIMATE.REGION`, `NERC.REGION`, `START.WEEKDAY`), **9 quantitative/binary features** (imputed with training medians and scaled with `StandardScaler` so kernel and linear models are not distorted by feature magnitudes), and **0 ordinal features**. We continue to exclude restoration timestamps, confirmed cause, customer counts, and annual outcome summaries.
 
-We performed a `GridSearchCV` search over **12 hyperparameter combinations** using **4 expanding-window chronological `TimeSeriesSplit` folds** on the original 1,219 training events: `max_depth` in `[4, 8, None]`, `min_samples_leaf` in `[5, 20]`, and `n_estimators` in `[80, 160]` (controlling tree complexity and ensemble stability, with `max_features=0.8` and `random_state=80`). Selecting the lowest mean validation MAE and refitting on all 1,219 training events yielded **`max_depth=4`, `min_samples_leaf=5`, and `n_estimators=80`** (mean CV MAE: **2,244.48 minutes**).
+### Model Comparison & Hyperparameter Tuning
+
+Because Step 2 showed `OUTAGE.DURATION` is heavily right-skewed (median 11.7 h vs. mean 43.8 h), we compared **seven candidate models across five distinct families** (`Ridge`, `Lasso`, `RandomForestRegressor`, `GradientBoostingRegressor`, and RBF `SVR`) on **4 expanding-window chronological `TimeSeriesSplit` folds** of the 1,219 training events, testing both raw minutes and a `TransformedTargetRegressor` that fits in `log(1 + duration)` space and transforms predictions back to nonnegative minutes:
+
+| Candidate model (single `Pipeline`) | 4-Fold Train CV MAE (minutes) | CV MAE SD |
+|:------------------------------------|------------------------------:|----------:|
+| **SVR (RBF, `log1p` target)** | **2,082.86** | 726.94 |
+| GradientBoosting (`log1p` target) | 2,106.92 | 699.51 |
+| RandomForest (`log1p` target) | 2,113.42 | 679.25 |
+| Lasso (`log1p` target) | 2,182.04 | 765.47 |
+| Ridge (`log1p` target) | 2,194.80 | 805.25 |
+| RandomForest (`absolute_error`, direct) | 2,276.00 | 682.91 |
+| Ridge (direct minutes) | 3,212.53 | 861.49 |
+
+Transforming the target with `log(1 + duration)` substantially improved every model family by preventing rare multi-week outages from dominating the fit, and **RBF `SVR` with `log1p` target transformation** led training CV. We then ran a 36-combination `GridSearchCV` (using the same 4 training-only `TimeSeriesSplit` folds) tuning `C` in `[0.5, 1.0, 2.0, 5.0]`, `epsilon` in `[0.1, 0.25, 0.5]`, and `gamma` in `['scale', 0.03, 0.1]`. The winning **Final Model** uses **`C = 2.0`, `epsilon = 0.1`, and `gamma = 0.03`** (mean CV MAE: **2,064.33 minutes**), refitted on all 1,219 training events inside a single `sklearn` `Pipeline`.
+
+### Performance Comparison vs. Baseline
 
 | Model | Holdout MAE (minutes) | Holdout RMSE (minutes) |
 |:------|----------------------:|-----------------------:|
 | Training-median reference | 2,171.65 | 8,767.68 |
 | Baseline decision tree | 2,162.50 | 8,726.81 |
-| Final random forest | 2,141.84 | 8,710.92 |
+| **Final log-target RBF SVR** | **1,961.11** | **8,845.74** |
 
-On the **exact same 257-event chronological holdout (2014–July 2016)**, the final random forest reduces holdout MAE to **2,141.84 minutes** (**0.96% improvement** over the baseline) and also lowers RMSE to **8,710.92 minutes**. This improvement is modest—typical absolute errors remain around 35.7 hours, and rare prolonged outages continue to drive high RMSE—reflecting how difficult it is to forecast exact outage length from onset metadata alone. Features and hyperparameters were selected exclusively on training folds, though because Checkpoint 2 already reported baseline holdout performance, this holdout is a reused historical evaluation set rather than a fresh external sample.
+On the **exact same 257-event chronological holdout (2014–July 2016)**, our final log-target RBF SVR achieves a training MAE of **1,920.79 minutes** and reduces unseen holdout MAE from **2,162.50** to **1,961.11 minutes** (~32.7 hours)—a **201.39-minute (9.31%) improvement** over the baseline decision tree and a **9.69% improvement** over the training-median reference. Holdout RMSE is slightly higher (`8,845.74` vs. `8,726.81` min) because fitting in `log(1 + duration)` space prioritizes accurate forecasts for typical outages rather than chasing rare multi-week squared-error outliers. Features and hyperparameters were selected strictly on training folds, though because Checkpoint 2 previously reported baseline holdout performance, this holdout is a reused historical evaluation set rather than a fresh external sample.
 
 <iframe src="assets/model_comparison.html" width="800" height="550" frameborder="0"></iframe>
 
@@ -183,20 +201,27 @@ On the **exact same 257-event chronological holdout (2014–July 2016)**, the fi
 
 ## Fairness Analysis
 
-We asked whether the fitted final model performs worse for **summer-onset outages (June–August)** than for **other-month outages**. Summer demand and weather make this a relevant reliability comparison. We specified the groups and direction before calculating group errors and used only onset dates to define membership. This is event-group performance fairness, not a demographic discrimination analysis.
+We asked whether our fitted Final Model performs worse (higher prediction error) for outages in **more-rural states** than for outages in **more-urban states**. Rural grids often involve longer distribution lines and sparser crew coverage, making geographic parity an important reliability-equity check. Using `sklearn.preprocessing.Binarizer` with a `75%` threshold on the static 2010 Census urban-population share (`POPPCT_URBAN`), we split the 257 unseen holdout events into two groups defined strictly from geographic metadata (never from model errors):
 
-Our metric is **RMSE in minutes**, which emphasizes large prediction errors. The null is that squared-error distributions are exchangeable between the two groups, implying equal population RMSE. The alternative is higher summer RMSE. Our statistic is summer RMSE minus other-month RMSE, so larger values support the alternative. With the final model, actual values, and predictions fixed, we shuffled group labels 10,000 times (seed 83), preserving group sizes. We used a corrected right-tail p-value and significance level 0.05; the model was never refitted during permutation.
+- **Group X (More-rural / less-urbanized states):** States with `POPPCT_URBAN <= 75%` (`n = 90` holdout events).
+- **Group Y (More-urban states):** States with `POPPCT_URBAN > 75%` (`n = 167` holdout events).
+- **Evaluation metric:** **RMSE in minutes** (a regression metric emphasizing large prediction errors).
+- **Null Hypothesis:** Our model is fair. Its RMSE for more-rural states (Group X) and more-urban states (Group Y) are roughly the same, and any observed difference is due to random chance.
+- **Alternative Hypothesis:** Our model is unfair. Its RMSE for more-rural states (Group X) is higher (worse) than its RMSE for more-urban states (Group Y).
+- **Test statistic:** `RMSE(Group X) − RMSE(Group Y)` (larger positive values favor the alternative).
+- **Significance level:** α = 0.05.
+- **Permutation procedure:** Keeping our final fitted Step 7 model, true durations, and holdout predictions completely fixed (never refitting or modifying the model), we shuffled the Group X / Group Y labels 10,000 times (`seed = 83`), preserving group sizes, and computed the corrected right-tail Monte Carlo p-value.
 
-| Group | Holdout events | RMSE (minutes) |
-|:------|---------------:|---------------:|
-| Summer | 67 | 1,949.17 |
-| Other months | 190 | 10,064.70 |
+| Group | Definition | Holdout events | RMSE (minutes) |
+|:------|:-----------|---------------:|---------------:|
+| **Group X (More-rural states)** | `POPPCT_URBAN <= 75%` | 90 | 11,847.18 |
+| **Group Y (More-urban states)** | `POPPCT_URBAN > 75%` | 167 | 6,691.44 |
 
-The observed difference is **-8,115.53 minutes**, with **p = 0.896410**. We fail to reject the null: there is insufficient evidence that summer RMSE is higher. Summer RMSE is actually lower in these records. The prespecified one-sided result does **not** establish equal performance or rule out disparities in the opposite direction or for other groups.
+The observed test statistic is **+5,155.74 minutes**, with a one-sided permutation **p-value of 0.252075** (`>= 0.05`). We **fail to reject the null hypothesis**: although sample RMSE is higher in more-rural states, a handful of extreme multi-week outages create large variance across permutations (visible as the multimodal clusters below), so there is insufficient statistical evidence to conclude that our model performs systematically worse for more-rural states. Consistent with statistical testing principles, failing to reject does **not** prove the model is fair in every sense or rule out real disparities on larger or newer datasets.
 
 <iframe src="assets/fairness_permutation.html" width="800" height="550" frameborder="0"></iframe>
 
-Shared storms, selective reporting, temporal shift, and extreme-duration events can affect exchangeability and make RMSE unstable. This comparison does not identify the cause of any disparity or establish that the model is fair in every sense. Independent incident data and additional prespecified comparisons would strengthen the evaluation.
+Shared multi-state storms, selective outage reporting, and extreme-duration outliers can weaken row-exchangeability assumptions and inflate RMSE variability. Evaluating on newer outage records and testing additional prespecified subgroups (e.g., by climate region or NERC grid region) would strengthen future fairness audits.
 
 ---
 
